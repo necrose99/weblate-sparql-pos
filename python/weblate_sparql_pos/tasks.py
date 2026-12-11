@@ -1,5 +1,5 @@
 """Celery tasks for Rust POS tagging, language verification, weblate.memory, and SPARQL sync."""
-
+#tasks.py
 import logging
 from celery import shared_task
 from django.conf import settings
@@ -296,3 +296,139 @@ def process_unit_pos_and_sparql(
         "src_tokens": len(src_analysis.tokens),
         "tgt_tokens": len(tgt_analysis.tokens),
     }
+import gzip
+from urllib.parse import urlencode
+import requests
+
+
+def _upload_ttl_to_fuseki(
+    ttl_bytes: bytes,
+    graph_store_url: str,
+    graph_uri: str,
+    user_agent: str,
+) -> None:
+    """Replace a named graph in Fuseki via the SPARQL 1.1 Graph Store HTTP Protocol (PUT)."""
+    resp = requests.put(
+        graph_store_url,
+        params={"graph": graph_uri},
+        data=ttl_bytes,
+        headers={
+            "Content-Type": "text/turtle; charset=utf-8",
+            "User-Agent": user_agent,
+        },
+        timeout=60,
+    )
+    resp.raise_for_status()
+
+
+@shared_task(
+    autoretry_for=(requests.RequestException,),
+    retry_backoff=True,
+    retry_kwargs={"max_retries": 3},
+)
+def sync_linguistic_ttl_graphs(
+    wals_languoids: list[str] | None = None,
+    include_glottolog: bool = True,
+    include_wikidata_languages: bool = True,
+) -> dict:
+    """
+    Fetch external linguistic Turtle (.ttl / .ttl.gz) datasets and load them into
+    named graphs in the local Fuseki Graph Store (/data).
+    """
+    # Derive Fuseki Graph Store URL (e.g., http://fuseki:3030/weblate/data)
+    base_endpoint = getattr(
+        settings,
+        "WEBLATE_SPARQL_ENDPOINT",
+        "http://127.0.0",
+    ).rsplit("/", 1)[0]
+    graph_store_url = f"{base_endpoint}/data"
+    user_agent = getattr(
+        settings,
+        "WEBLATE_SPARQL_USER_AGENT",
+        "Weblate-SPARQL-POS/0.1 (https://weblate.org)",
+    )
+
+    synced = {}
+
+    # 1. Glottolog full language taxonomy (.ttl.gz)
+    if include_glottolog:
+        glottolog_url = "https://glottolog.org"
+        resp = requests.get(glottolog_url, headers={"User-Agent": user_agent}, timeout=60)
+        resp.raise_for_status()
+        ttl_raw = gzip.decompress(resp.content)
+        _upload_ttl_to_fuseki(
+            ttl_bytes=ttl_raw,
+            graph_store_url=graph_store_url,
+            graph_uri="https://glottolog.org",
+            user_agent=user_agent,
+        )
+        synced["glottolog_bytes"] = len(ttl_raw)
+
+    # 2. WALS Online languoid .ttl resources (e.g., ["eng", "jpn", "fra", "deu", "spa"])
+    if wals_languoids:
+        combined_wals = bytearray()
+        for code in wals_languoids:
+            wals_url = f"https://wals.info_{code}.ttl"
+            resp = requests.get(
+                wals_url,
+                headers={"Accept": "text/turtle", "User-Agent": user_agent},
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                combined_wals.extend(resp.content)
+                combined_wals.extend(b"\n")
+        if combined_wals:
+            _upload_ttl_to_fuseki(
+                ttl_bytes=bytes(combined_wals),
+                graph_store_url=graph_store_url,
+                graph_uri="https://wals.info",
+                user_agent=user_agent,
+            )
+            synced["wals_bytes"] = len(combined_wals)
+
+    # 3. Wikidata QLever CONSTRUCT snapshot (ISO 639-1 / ISO 639-3 / Glottocode / WALS crosswalk)
+    if include_wikidata_languages:
+        construct_query = """
+        PREFIX wd: 
+        PREFIX wdt: <http://wikidata.org>
+        PREFIX rdfs: <http://w3.org>
+        PREFIX skos: <http://w3.org>
+
+        CONSTRUCT {
+          ?lang a wd:Q34770 ;
+                rdfs:label ?label ;
+                wdt:P218 ?iso1 ;
+                wdt:P220 ?iso3 ;
+                wdt:P1394 ?glottocode ;
+                wdt:P1466 ?walsCode .
+        }
+        WHERE {
+          ?lang wdt:P220 ?iso3 .
+          OPTIONAL { ?lang wdt:P218 ?iso1 . }
+          OPTIONAL { ?lang wdt:P1394 ?glottocode . }
+          OPTIONAL { ?lang wdt:P1466 ?walsCode . }
+          OPTIONAL { ?lang rdfs:label ?label . FILTER(LANG(?label) = "en") }
+        }
+        """
+        qlever_url = "https://wikidata.org"
+        resp = requests.post(
+            qlever_url,
+            data=urlencode({"query": construct_query}),
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "text/turtle",
+                "User-Agent": user_agent,
+            },
+            timeout=60,
+        )
+        resp.raise_for_status()
+        _upload_ttl_to_fuseki(
+            ttl_bytes=resp.content,
+            graph_store_url=graph_store_url,
+            graph_uri="https://wikidata.org",
+            user_agent=user_agent,
+        )
+        synced["wikidata_lang_bytes"] = len(resp.content)
+
+    logger.info("Completed linguistic TTL graph sync: %s", synced)
+    return synced
