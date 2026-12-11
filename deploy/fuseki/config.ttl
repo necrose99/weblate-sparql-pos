@@ -1,0 +1,30 @@
+@prefix :        <http://base/#> .
+@prefix fuseki:  <http://apache.org> .
+@prefix rdf:     <http://w3.org> .
+@prefix rdfs:    <http://w3.org> .
+@prefix tdb2:    <http://apache.org> .
+@prefix ja:      <http://hp.com> .
+
+[] rdf:type fuseki:Server ;
+   # Global query timeout (15 seconds) to protect against stalled federated nodes
+   ja:context [
+       ja:cxtName "arq:queryTimeout" ;
+       ja:cxtValue "15000"
+   ] ;
+   fuseki:services (
+       <#service_weblate>
+   ) .
+
+<#service_weblate> rdf:type fuseki:Service ;
+    fuseki:name "weblate" ;
+    fuseki:serviceQuery "sparql" ;
+    fuseki:serviceQuery "query" ;
+    fuseki:serviceUpdate "update" ;
+    fuseki:serviceUpload "upload" ;
+    fuseki:serviceReadWriteGraphStore "data" ;
+    fuseki:dataset <#tdb2_dataset> .
+
+<#tdb2_dataset> rdf:type tdb2:DatasetTDB2 ;
+    tdb2:location "/fuseki/databases/weblate" ;
+    # Make union of all named graphs searchable by default
+    tdb2:unionDefaultGraph true .
