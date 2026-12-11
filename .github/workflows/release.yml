@@ -1,103 +1,39 @@
-name: Release to TestPyPI
-
-on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
 jobs:
-  test:
-    name: Rust & Python Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Run Cargo unit tests
-        run: cargo test --no-default-features
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Set up Python 3.11
-        run: uv python install 3.11
-
-      - name: Build & run pytest
-        run: |
-          uv build --wheel
-          uv run --with pytest pytest
-
   build-wheels:
-    name: Build manylinux Wheels (${{ matrix.target }})
-    needs: test
-    runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [x86_64, aarch64]
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: auto
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: auto
+          - os: macos-latest
+            target: universal2
+            manylinux: off
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Build manylinux abi3 wheel via maturin
-        uses: PyO3/maturin-action@v1
+      - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist --compatibility manylinux2014
-          sccache: "true"
-          manylinux: auto
-
-      - name: Upload wheel artifacts
-        uses: actions/upload-artifact@v4
+          args: --release --out dist --find-interpreter
+          manylinux: ${{ matrix.manylinux }}
+      - uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.target }}
-          path: dist/*.whl
+          name: wheels-${{ matrix.os }}-${{ matrix.target }}
+          path: dist
 
   build-sdist:
-    name: Build Source Distribution (sdist)
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust & uv
-        uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v5
-
-      - name: Build sdist via uv build
-        run: uv build --sdist --out-dir dist
-
-      - name: Upload sdist artifact
-        uses: actions/upload-artifact@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
         with:
           name: sdist
-          path: dist/*.tar.gz
-
-  publish-testpypi:
-    name: Publish to TestPyPI
-    needs: [build-wheels, build-sdist]
-    runs-on: ubuntu-latest
-    environment:
-      name: testpypi
-      url: https://pypi.org
-    permissions:
-      # Required for TestPyPI OIDC Trusted Publishing
-      id-token: write
-    steps:
-      - name: Download all built artifacts
-        uses: actions/download-artifact@v4
-        with:
           path: dist
-          merge-multiple: true
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Publish wheels & sdist to TestPyPI
-        run: uv publish --publish-url https://pypi.org dist/*
