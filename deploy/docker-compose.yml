@@ -1,0 +1,86 @@
+services:
+  fuseki:
+    image: stain/jena-fuseki:latest
+    container_name: weblate-fuseki
+    restart: unless-stopped
+    ports:
+      - "3030:3030"
+    environment:
+      - JVM_ARGS=-Xmx2g
+      - ADMIN_PASSWORD=admin
+    volumes:
+      - fuseki_data:/fuseki
+      - ./fuseki/config.ttl:/fuseki/configuration/weblate.ttl:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3030/$/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: weblate-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: weblate
+      POSTGRES_PASSWORD: weblate_db_password
+      POSTGRES_DB: weblate
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weblate"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: weblate-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  weblate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.weblate
+    container_name: weblate-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      fuseki:
+        condition: service_healthy
+    environment:
+      WEBLATE_SITE_DOMAIN: localhost:8080
+      WEBLATE_ADMIN_NAME: Weblate Admin
+      WEBLATE_ADMIN_EMAIL: admin@example.org
+      WEBLATE_ADMIN_PASSWORD: admin
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: weblate
+      POSTGRES_PASSWORD: weblate_db_password
+      POSTGRES_DATABASE: weblate
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # Cache Hugging Face safetensors POS weights inside Weblate's persistent data volume
+      HF_HOME: /app/data/hf_cache
+    volumes:
+      - weblate_data:/app/data
+      - ./settings_override.py:/app/data/settings-override.py:ro
+
+volumes:
+  fuseki_data:
+  postgres_data:
+  redis_data:
+  weblate_data:
