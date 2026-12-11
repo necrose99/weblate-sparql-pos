@@ -195,3 +195,21 @@ fn _rust_nlp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_segment, m)?)?;
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_empty_segment_skips_model_load() {
+        let res = run_inference("   ", "nonexistent/model").expect("Should handle whitespace");
+        assert!(res.tokens.is_empty());
+        assert!(res.detected_lang.is_none());
+    }
+
+    #[test]
+    fn test_whatlang_detection_in_rust() {
+        let info = whatlang::detect("Bonjour tout le monde, comment ça va ?").unwrap();
+        assert_eq!(info.lang().code(), "fra");
+        assert!(info.confidence() > 0.8);
+    }
+}
