@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling", "hatch-maturin-build"]
+build-backend = "hatchling.build"
+
+[project]
+name = "weblate-sparql-pos"
+version = "0.1.0"
+description = "Weblate add-on and machinery backend for federated SPARQL, POS tagging, and TMX/memory sync."
+requires-python = ">=3.11"
+dependencies = [
+    "SPARQLWrapper>=2.0.0",
+    "rdflib>=7.0.0",
+    "lingua-language-detector>=2.0.0",
+]
+
+# Owned by maturin (remains valid if you ever switch backends)
+[tool.maturin]
+python-source = "python"
+module-name = "weblate_sparql_pos._rust_nlp"
+
+# Owned by hatchling
+[tool.hatch.build.targets.wheel]
+packages = ["python/weblate_sparql_pos"]
+
+[tool.hatch.build.targets.wheel.hooks.maturin]
+features = ["pyo3/abi3-py311"]
