@@ -64,6 +64,72 @@ class FederatedSparqlMachinery(BaseMachinery):
         )
         self.enable_federation = getattr(
             settings, "WEBLATE_SPARQL_ENABLE_FEDERATION", True
+            @lru_cache(maxsize=256)
+    def _resolve_language_codes(self, raw_code: str) -> LanguageCodes:
+        """
+        Resolve a Weblate language code (ISO 639-1, ISO 639-3, or Glottocode)
+        against the locally synced Wikidata + Glottolog graphs in Fuseki.
+        """
+        norm = _normalize_lang(raw_code)
+        safe_code = _escape_sparql_literal(norm)
+
+        query = f"""
+        PREFIX wdt: <http://wikidata.org>
+        PREFIX skos: <http://w3.org>
+
+        SELECT DISTINCT ?iso1 ?iso3 ?glottocode ?wals WHERE {{
+          {{
+            ?lang wdt:P218 "{safe_code}" .
+            OPTIONAL {{ ?lang wdt:P218 ?iso1 . }}
+            OPTIONAL {{ ?lang wdt:P220 ?iso3 . }}
+            OPTIONAL {{ ?lang wdt:P1394 ?glottocode . }}
+            OPTIONAL {{ ?lang wdt:P1466 ?wals . }}
+          }}
+          UNION {{
+            ?lang wdt:P220 "{safe_code}" .
+            OPTIONAL {{ ?lang wdt:P218 ?iso1 . }}
+            OPTIONAL {{ ?lang wdt:P220 ?iso3 . }}
+            OPTIONAL {{ ?lang wdt:P1394 ?glottocode . }}
+            OPTIONAL {{ ?lang wdt:P1466 ?wals . }}
+          }}
+          UNION {{
+            ?lang wdt:P1394 "{safe_code}" .
+            OPTIONAL {{ ?lang wdt:P218 ?iso1 . }}
+            OPTIONAL {{ ?lang wdt:P220 ?iso3 . }}
+            OPTIONAL {{ ?lang wdt:P1394 ?glottocode . }}
+            OPTIONAL {{ ?lang wdt:P1466 ?wals . }}
+          }}
+        }} LIMIT 1
+        """
+
+        sparql = SPARQLWrapper(self.query_endpoint)
+        sparql.setReturnFormat(JSON)
+        sparql.agent = self.user_agent
+        sparql.setTimeout(3)
+        sparql.setQuery(query)
+
+        try:
+            res = sparql.query().convert()
+            bindings = res.get("results", {}).get("bindings", [])
+            if bindings:
+                row = bindings[0]
+                return LanguageCodes(
+                    raw=norm,
+                    iso1=row.get("iso1", {}).get("value") or (norm if len(norm) == 2 else None),
+                    iso3=row.get("iso3", {}).get("value") or (norm if len(norm) == 3 else None),
+                    glottocode=row.get("glottocode", {}).get("value"),
+                    wals_code=row.get("wals", {}).get("value"),
+                )
+        except Exception:
+            pass
+
+        # Fallback if Fuseki hasn't synced the crosswalk graph yet
+        return LanguageCodes(
+            raw=norm,
+            iso1=norm if len(norm) == 2 else None,
+            iso3=norm if len(norm) == 3 else None,
+        )
+
         )
 
     def _detect_primary_pos(self, text: str) -> tuple[str | None, str | None]:
