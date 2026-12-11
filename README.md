@@ -1,5 +1,6 @@
 # weblate-sparql-pos
-# weblate-sparql-pos
+### adds tags ie pos Adverb,  nouns etc... 
+if doing basic dictionaries etc , or enhancing nlp... instead of having to add pos data by hand , unless absolutely necessary... 
 
 A hybrid Python + Rust/PyO3 plugin for **Weblate** that integrates:
 - **Outbound SPARQL & TMX Sync (`SparqlPosTmxAddon`):** Runs pure-Rust `candle` POS tagging and `whatlang`/`lingua` language verification on saved translations, syncs validated pairs to `weblate.memory`, and pushes `OntoLex-Lemon` + `NIF` triples to a SPARQL 1.1 endpoint.
