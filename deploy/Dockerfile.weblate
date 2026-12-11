@@ -1,0 +1,15 @@
+FROM weblate/weblate:latest
+
+USER root
+
+# Install uv for fast package installation
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# Install weblate-sparql-pos from TestPyPI while resolving dependencies from PyPI
+RUN uv pip install --system \
+    --index-url https://pypi.org \
+    --extra-index-url https://pypi.org \
+    --index-strategy unsafe-best-match \
+    weblate-sparql-pos
+
+USER weblate
