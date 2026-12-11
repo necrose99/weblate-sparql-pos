@@ -247,3 +247,29 @@ class FederatedSparqlMachinery(BaseMachinery):
                     "service": f"{node_name}{pos_suffix}",
                     "source": cleaned,
                 }
+from dataclasses import dataclass
+from functools import lru_cache
+
+
+@dataclass(frozen=True)
+class LanguageCodes:
+    raw: str
+    iso1: str | None = None
+    iso3: str | None = None
+    glottocode: str | None = None
+    wals_code: str | None = None
+
+    @property
+    def preferred_rdf_tag(self) -> str:
+        """BCP-47 / RDF language tag: prefers ISO 639-1, falls back to ISO 639-3."""
+        return self.iso1 or self.iso3 or self.raw
+
+    @property
+    def dbnary_tags(self) -> list[str]:
+        """DBnary uses ISO 639-1 for major languages and ISO 639-3 for smaller ones."""
+        tags = []
+        if self.iso1:
+            tags.append(self.iso1)
+        if self.iso3 and self.iso3 not in tags:
+            tags.append(self.iso3)
+        return tags or [self.raw]
